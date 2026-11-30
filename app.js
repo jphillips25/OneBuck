@@ -45,7 +45,10 @@
       <div class="card"><h3>Almost ready</h3><p class="note">Open <b>config.js</b> and paste in your Supabase Project URL and anon key, then reload this page.</p></div></div>`;
     return;
   }
-  const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
+  // Use only the main project address, even if extra parts like /rest/v1/ were pasted in
+  let sbUrl = String(cfg.SUPABASE_URL).trim();
+  try { sbUrl = new URL(sbUrl).origin; } catch (e) {}
+  const sb = window.supabase.createClient(sbUrl, String(cfg.SUPABASE_ANON_KEY).trim());
 
   // ---------- state ----------
   const now = new Date();

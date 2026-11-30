@@ -1,5 +1,5 @@
 // OneBuck service worker: lets the app open fast and install to the home screen.
-const CACHE = "onebuck-v1";
+const CACHE = "onebuck-v2";
 const FILES = ["./", "index.html", "styles.css", "app.js", "config.js", "manifest.json", "icons/icon-192.png", "icons/icon-512.png"];
 
 self.addEventListener("install", (e) => {
