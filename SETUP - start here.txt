@@ -1,0 +1,49 @@
+ONEBUCK — SETUP (about 10 minutes)
+Same setup as GARAGE: a website on GitHub Pages, with Supabase for login and saving data.
+
+STEP 1 — DATABASE (Supabase)
+ 1. Go to supabase.com and open your project. You can use the same project as GARAGE
+    (OneBuck's tables all start with "ob_", so they won't touch GARAGE's data),
+    or click "New project" to keep it separate.
+ 2. Left menu > SQL Editor > New query.
+ 3. Open supabase-setup.sql, copy everything, paste it in, and click Run.
+    It should say "Success. No rows returned."
+
+STEP 2 — CONNECT THE APP TO SUPABASE
+ 1. In Supabase: Project Settings > API (or "Data API").
+ 2. Open config.js and paste in:
+      - Project URL       -> replace PASTE_YOUR_SUPABASE_URL_HERE
+      - anon public key   -> replace PASTE_YOUR_SUPABASE_ANON_KEY_HERE
+    Keep the quote marks around each one. (The anon key is safe to put in a website;
+    the database security in Step 1 makes sure each person only sees their own data.)
+
+STEP 3 — PUT IT ONLINE (GitHub Pages)
+ 1. On github.com, click + > New repository. Name it: OneBuck
+    Make it Public, then click Create repository.
+ 2. Click "uploading an existing file". Drag in EVERYTHING from this folder
+    (including the icons folder), then click Commit changes.
+ 3. Settings > Pages > Source: "Deploy from a branch", Branch: main, folder: / (root) > Save.
+ 4. After a minute or two your app is live at:
+      https://jphillips25.github.io/OneBuck/
+    (Capital O and B — GitHub Pages addresses are case-sensitive.)
+
+STEP 4 — LET SUPABASE SEND YOU BACK TO THE APP (for email confirm and password reset)
+ 1. Supabase > Authentication > URL Configuration.
+ 2. If OneBuck has its own Supabase project, set Site URL to https://jphillips25.github.io/OneBuck/
+ 3. Either way, under Redirect URLs click Add URL and add:
+      https://jphillips25.github.io/OneBuck/
+
+STEP 5 — USE IT ON YOUR PHONE
+ 1. Open https://jphillips25.github.io/OneBuck/ in Chrome on your phone.
+ 2. Create an account and confirm your email.
+ 3. Tap "Set my budget", enter how much per category, and Save.
+ 4. Tap the gold + button any time you spend money.
+ 5. Chrome menu (⋮) > "Add to Home screen" puts the OneBuck icon on your phone.
+
+NEXT: the Android app wrapper through GitHub, same as GARAGE.
+
+WHAT'S IN THIS FOLDER
+ index.html, app.js, styles.css  — the app
+ config.js                       — your Supabase settings (Step 2)
+ manifest.json, sw.js, icons/    — lets it install on your home screen with the OneBuck icon
+ supabase-setup.sql              — the database setup (Step 1)
