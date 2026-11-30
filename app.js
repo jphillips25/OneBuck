@@ -3,6 +3,7 @@
   "use strict";
 
   const cfg = window.ONEBUCK_CONFIG || {};
+  const P = window.OneBuckPay;
   const app = document.getElementById("app");
   const DEFAULT_CATEGORIES = ["Housing", "Groceries", "Gas", "Bills & utilities", "Eating out", "Fun", "Other"];
 
@@ -15,23 +16,18 @@
     home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>',
     plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
     list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>',
-    budget: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9v9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></svg>'
+    budget: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9v9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></svg>',
+    out: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg>'
   };
 
   // ---------- helpers ----------
   const money = (n) => (Number(n) || 0).toLocaleString("en-US", { style: "currency", currency: "USD" });
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const pad = (n) => String(n).padStart(2, "0");
-  const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  const today = () => isoDate(new Date());
-  const monthLabel = (y, m) => new Date(y, m, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  const today = () => P.toIso(new Date());
   const dayLabel = (iso) => {
-    const [y, m, d] = iso.split("-").map(Number);
-    const dt = new Date(y, m - 1, d);
     if (iso === today()) return "Today";
-    const yest = new Date(); yest.setDate(yest.getDate() - 1);
-    if (iso === isoDate(yest)) return "Yesterday";
-    return dt.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+    if (iso === P.toIso(P.addDays(P.norm(new Date()), -1))) return "Yesterday";
+    return P.fromIso(iso).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
   };
   function toast(msg) {
     const t = document.getElementById("toast");
@@ -40,9 +36,9 @@
   }
 
   // ---------- setup check ----------
-  if (!cfg.SUPABASE_URL || cfg.SUPABASE_URL.startsWith("PASTE") || !window.supabase) {
+  if (!cfg.SUPABASE_URL || cfg.SUPABASE_URL.startsWith("PASTE") || !window.supabase || !P) {
     app.innerHTML = `<div class="auth">${LOGO_NAVY}<p class="tag">one dollar at a time</p>
-      <div class="card"><h3>Almost ready</h3><p class="note">Open <b>config.js</b> and paste in your Supabase Project URL and anon key, then reload this page.</p></div></div>`;
+      <div class="card"><h3>Almost ready</h3><p class="note">Open <b>config.js</b> and paste in your Supabase Project URL and key, then reload this page.</p></div></div>`;
     return;
   }
   // Use only the main project address, even if extra parts like /rest/v1/ were pasted in
@@ -51,9 +47,15 @@
   const sb = window.supabase.createClient(sbUrl, String(cfg.SUPABASE_ANON_KEY).trim());
 
   // ---------- state ----------
-  const now = new Date();
-  const state = { user: null, view: "home", year: now.getFullYear(), month: now.getMonth(), categories: [], spending: [], editing: null, recovering: false };
+  const state = { user: null, view: "home", settings: null, period: null, categories: [], spending: [], editing: null, recovering: false, setup: null };
+  const isCurrentPeriod = () => state.period && P.toIso(state.period.start) === P.toIso(P.periodFor(state.settings, new Date()).start);
 
+  async function loadSettings() {
+    const { data, error } = await sb.from("ob_settings").select("*").maybeSingle();
+    if (error) throw error;
+    state.settings = data || null;
+    if (state.settings) state.period = P.periodFor(state.settings, new Date());
+  }
   async function loadCategories() {
     const { data, error } = await sb.from("ob_categories").select("*").order("sort_order").order("created_at");
     if (error) throw error;
@@ -65,35 +67,80 @@
     } else state.categories = data;
   }
   async function loadSpending() {
-    const start = `${state.year}-${pad(state.month + 1)}-01`;
-    const endD = new Date(state.year, state.month + 1, 1);
-    const end = isoDate(endD);
-    const { data, error } = await sb.from("ob_spending").select("*").gte("spent_on", start).lt("spent_on", end)
+    if (!state.period) { state.spending = []; return; }
+    const { data, error } = await sb.from("ob_spending").select("*")
+      .gte("spent_on", P.toIso(state.period.start)).lt("spent_on", P.toIso(state.period.end))
       .order("spent_on", { ascending: false }).order("created_at", { ascending: false });
     if (error) throw error;
     state.spending = data;
   }
   const catName = (id) => (state.categories.find((c) => c.id === id) || {}).name || "Uncategorized";
+  const planned = () => state.categories.reduce((s, c) => s + Number(c.monthly_budget), 0);   // budget per paycheck
+  const paycheck = () => Number((state.settings || {}).paycheck_amount) || 0;
 
   // ---------- layout ----------
-  function header(withMonth) {
+  function header(withPeriod) {
     return `<header class="top"><div class="top-inner">${LOGO_WHITE}
-      ${withMonth ? `<div class="month"><button data-act="prev" aria-label="Previous month">‹</button><span>${monthLabel(state.year, state.month)}</span><button data-act="next" aria-label="Next month">›</button></div>` : ""}
+      ${withPeriod && state.period ? `<div class="month"><button data-act="prev" aria-label="Previous paycheck">‹</button><span>${P.label(state.period)}</span><button data-act="next" aria-label="Next paycheck">›</button></div>` : ""}
       </div></header>`;
   }
   function nav() {
     const b = (v, label, icon) => `<button data-nav="${v}" class="${state.view === v ? "on" : ""}" aria-label="${label}">${ICONS[icon]}<span>${label}</span></button>`;
     return `<nav class="nav"><div class="nav-inner">${b("home", "Home", "home")}${b("history", "History", "list")}
       <button class="add" data-nav="add" aria-label="Add spending">${ICONS.plus}</button>
-      ${b("budget", "Budget", "budget")}<button data-act="signout" aria-label="Sign out"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg><span>Sign out</span></button></div></nav>`;
+      ${b("budget", "Budget", "budget")}<button data-act="signout" aria-label="Sign out">${ICONS.out}<span>Sign out</span></button></div></nav>`;
+  }
+
+  // ---------- pay schedule setup ----------
+  function viewSetup() {
+    const s = state.setup;
+    const opt = (v, title, sub) => `<button type="button" class="choice ${s.freq === v ? "on" : ""}" data-freq="${v}"><b>${title}</b><small>${sub}</small></button>`;
+    let details = "";
+    if (s.freq === "monthly") {
+      details = `<label for="d1">What day of the month do you get paid?</label>
+        <input type="number" id="d1" min="1" max="31" inputmode="numeric" value="${s.day1 || 1}">
+        <p class="note">If the month is shorter, OneBuck uses its last day.</p>`;
+    } else if (s.freq === "semimonthly") {
+      details = `<label>Which two days of the month do you get paid?</label>
+        <div class="row"><input type="number" id="d1" min="1" max="31" inputmode="numeric" value="${s.day1 || 1}" aria-label="First payday">
+        <input type="number" id="d2" min="1" max="31" inputmode="numeric" value="${s.day2 || 15}" aria-label="Second payday"></div>
+        <p class="note">For example the 1st and 15th, or the 15th and 30th.</p>`;
+    } else if (s.freq === "biweekly") {
+      details = `<label for="anchor">When is your next payday? (or your most recent one)</label>
+        <input type="date" id="anchor" value="${s.anchor || today()}">`;
+    }
+    return `<div class="auth" style="justify-content:flex-start;padding-top:40px">${LOGO_NAVY}<p class="tag">Let's set up your paychecks</p>
+      <form class="card" id="setupForm" novalidate>
+        <h3 style="color:var(--navy)">How often do you get paid?</h3>
+        <div class="choices">${opt("monthly", "Monthly", "Once a month")}${opt("semimonthly", "Semi-monthly", "Twice a month, on set days")}${opt("biweekly", "Biweekly", "Every 2 weeks")}</div>
+        ${s.freq ? `${details}
+          <label for="pay">How much is each paycheck? <span style="font-weight:400">(take-home, after taxes)</span></label>
+          <div class="amount-wrap"><span>$</span><input class="amount" id="pay" inputmode="decimal" autocomplete="off" placeholder="0.00" value="${s.amount ? Number(s.amount).toFixed(2) : ""}"></div>` : ""}
+        <div class="err" id="err"></div>
+        ${s.freq ? `<button class="btn primary" type="submit">Save</button>` : ""}
+        ${state.settings ? `<button class="btn ghost" type="button" data-nav="budget">Cancel</button>` : ""}
+      </form></div>`;
+  }
+  function startSetup() {
+    const s = state.settings;
+    state.setup = s ? { freq: s.pay_frequency, day1: s.pay_day1, day2: s.pay_day2, anchor: s.pay_anchor, amount: s.paycheck_amount } : { freq: null };
+    state.view = "setup";
+  }
+  function captureSetupFields() {
+    const g = (id) => { const el = document.getElementById(id); return el ? el.value : undefined; };
+    const s = state.setup;
+    if (g("d1") !== undefined) s.day1 = g("d1");
+    if (g("d2") !== undefined) s.day2 = g("d2");
+    if (g("anchor") !== undefined) s.anchor = g("anchor");
+    if (g("pay") !== undefined) s.amount = String(g("pay")).replace(/[$,\s]/g, "");
   }
 
   // ---------- views ----------
   function viewHome() {
-    const totalBudget = state.categories.reduce((s, c) => s + Number(c.monthly_budget), 0);
+    const plan = planned(), pay = paycheck();
     const spent = state.spending.reduce((s, t) => s + Number(t.amount), 0);
-    const left = totalBudget - spent;
-    const pct = totalBudget > 0 ? Math.min(100, (spent / totalBudget) * 100) : 0;
+    const left = plan - spent;
+    const pct = plan > 0 ? Math.min(100, (spent / plan) * 100) : 0;
     const byCat = {};
     state.spending.forEach((t) => { byCat[t.category_id] = (byCat[t.category_id] || 0) + Number(t.amount); });
 
@@ -105,17 +152,28 @@
         <div class="bar"><i class="${over || (b === 0 && s > 0) ? "over" : ""}" style="width:${p}%"></i></div></div>`;
     }).join("");
 
+    let payLine = "";
+    if (isCurrentPeriod()) {
+      const daysLeft = Math.round((state.period.end - P.norm(new Date())) / 86400000);
+      payLine = `<div class="payday">Next payday ${state.period.end.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · ${daysLeft === 1 ? "tomorrow" : daysLeft + " days"}</div>`;
+    }
+    let planNote = "";
+    if (plan === 0) planNote = `<div class="card"><p class="note" style="margin:0">Next, decide how much of each paycheck goes to each category.</p><button class="btn gold" data-nav="budget">Set my budget</button></div>`;
+    else if (pay > 0 && plan > pay) planNote = `<div class="card warn"><b>You've planned ${money(plan)}, but your paycheck is ${money(pay)}.</b><p class="note" style="margin:6px 0 0">Lower some categories by ${money(plan - pay)} so you don't spend more than you make.</p><button class="btn ghost" data-nav="budget">Adjust budget</button></div>`;
+    else if (pay > plan) planNote = `<div class="card"><p class="note" style="margin:0"><b style="color:var(--navy)">${money(pay - plan)}</b> of each paycheck isn't assigned to a category yet. Put it to work, like savings.</p><button class="btn ghost" data-nav="budget">Assign it</button></div>`;
+
     const recent = state.spending.slice(0, 5).map(txRow).join("");
     return header(true) + `<main class="wrap">
-      <div class="card hero"><div class="label">Left to spend this month</div>
+      <div class="card hero"><div class="label">${isCurrentPeriod() ? "Left until payday" : "Left from this paycheck"}</div>
         <div class="big ${left < 0 ? "over" : ""}">${money(left)}</div>
         <div class="bar"><i class="${left < 0 ? "over" : ""}" style="width:${pct}%"></i></div>
-        <div class="sub"><span>Spent ${money(spent)}</span><span>Budget ${money(totalBudget)}</span></div></div>
-      ${totalBudget === 0 ? `<div class="card"><p class="note" style="margin:0">Start by setting how much you want to spend in each category.</p><button class="btn gold" data-nav="budget">Set my budget</button></div>` : ""}
+        <div class="sub"><span>Spent ${money(spent)}</span><span>Budget ${money(plan)}</span></div>
+        ${payLine}</div>
+      ${planNote}
       <div class="section-title"><h2>Categories</h2></div>
       <div class="card">${catRows}</div>
       <div class="section-title"><h2>Recent</h2><a data-nav="history">See all</a></div>
-      <div class="card">${recent || `<div class="empty">Nothing spent yet this month. Tap + to add something.</div>`}</div>
+      <div class="card">${recent || `<div class="empty">Nothing spent yet this paycheck. Tap + to add something.</div>`}</div>
     </main>` + nav();
   }
 
@@ -139,13 +197,12 @@
     const total = state.spending.reduce((s, t) => s + Number(t.amount), 0);
     return header(true) + `<main class="wrap">
       <div class="section-title"><h2>History</h2><span class="note">${money(total)} total</span></div>
-      ${html || `<div class="card"><div class="empty">No spending in ${monthLabel(state.year, state.month)}.</div></div>`}
+      ${html || `<div class="card"><div class="empty">No spending for the ${P.label(state.period)} paycheck.</div></div>`}
     </main>` + nav();
   }
 
   function viewAdd() {
     const t = state.editing || { amount: "", category_id: (state.categories[0] || {}).id, note: "", spent_on: today() };
-    if (!state.editing && state.year === now.getFullYear() && state.month === now.getMonth()) t.spent_on = today();
     const chips = state.categories.map((c) => `<button type="button" class="chip ${c.id === t.category_id ? "on" : ""}" data-cat="${c.id}">${esc(c.name)}</button>`).join("");
     return header(false) + `<main class="wrap">
       <div class="section-title"><h2>${state.editing ? "Edit spending" : "Add spending"}</h2></div>
@@ -164,17 +221,22 @@
   }
 
   function viewBudget() {
+    const s = state.settings, pay = paycheck();
     const lines = state.categories.map((c) => `<div class="budget-line" data-id="${c.id}">
         <input type="text" value="${esc(c.name)}" aria-label="Category name" maxlength="40">
-        <div class="money"><span>$</span><input type="number" min="0" step="1" inputmode="decimal" value="${Number(c.monthly_budget) || ""}" placeholder="0" aria-label="Monthly amount for ${esc(c.name)}"></div>
+        <div class="money"><span>$</span><input type="number" min="0" step="1" inputmode="decimal" value="${Number(c.monthly_budget) || ""}" placeholder="0" aria-label="Amount per paycheck for ${esc(c.name)}"></div>
         <button class="icon-btn" data-act="delcat" aria-label="Remove ${esc(c.name)}">✕</button></div>`).join("");
-    const total = state.categories.reduce((s, c) => s + Number(c.monthly_budget), 0);
+    const total = planned();
     return header(false) + `<main class="wrap">
-      <div class="section-title"><h2>Monthly budget</h2></div>
-      <div class="card"><p class="note" style="margin-top:0">How much do you want to spend each month in each category? The same budget repeats every month.</p>
+      <div class="section-title"><h2>Your paycheck</h2></div>
+      <div class="card"><div class="total-line" style="padding:0"><span>${money(pay)}</span><span class="note" style="font-weight:500">${esc(P.FREQ_NAMES[s.pay_frequency])}</span></div>
+        <button class="link" data-act="paysetup">Change pay schedule or amount</button></div>
+      <div class="section-title"><h2>Budget per paycheck</h2></div>
+      <div class="card"><p class="note" style="margin-top:0">How much of each paycheck goes to each category? The same plan repeats every payday.</p>
         <div id="lines">${lines}</div>
         <button class="link" data-act="addcat">+ Add a category</button>
-        <div class="total-line"><span>Total per month</span><span id="budgetTotal">${money(total)}</span></div>
+        <div class="total-line"><span>Planned per paycheck</span><span id="budgetTotal">${money(total)}</span></div>
+        <div class="total-line" style="padding-top:6px"><span>Left to assign</span><span id="budgetLeft" class="${pay - total < 0 ? "neg" : ""}">${money(pay - total)}</span></div>
         <div class="err" id="err"></div>
         <button class="btn primary" data-act="savebudget">Save budget</button></div>
       <p class="note" style="text-align:center">Signed in as ${esc(state.user.email)}</p>
@@ -203,12 +265,13 @@
   }
 
   // ---------- render ----------
-  async function render() {
+  function render() {
     if (state.recovering) { app.innerHTML = viewAuth("newpass"); return; }
     if (!state.user) { app.innerHTML = viewAuth(state.authMode); return; }
+    if (!state.settings && state.view !== "setup") startSetup();
     const v = state.view;
-    app.innerHTML = v === "add" ? viewAdd() : v === "history" ? viewHistory() : v === "budget" ? viewBudget() : viewHome();
-    window.scrollTo(0, 0);
+    app.innerHTML = v === "setup" ? viewSetup() : v === "add" ? viewAdd() : v === "history" ? viewHistory() : v === "budget" ? viewBudget() : viewHome();
+    if (v !== "setup") window.scrollTo(0, 0);
     if (v === "add") { const a = document.getElementById("amt"); if (a && !state.editing) a.focus(); }
   }
   async function refresh() {
@@ -218,9 +281,10 @@
 
   // ---------- events ----------
   app.addEventListener("click", async (e) => {
-    const el = e.target.closest("[data-nav],[data-act],[data-auth],[data-edit],[data-cat]");
+    const el = e.target.closest("[data-nav],[data-act],[data-auth],[data-edit],[data-cat],[data-freq]");
     if (!el) return;
     if (el.dataset.auth) { state.authMode = el.dataset.auth; render(); return; }
+    if (el.dataset.freq) { captureSetupFields(); state.setup.freq = el.dataset.freq; render(); return; }
     if (el.dataset.cat) {
       document.querySelectorAll("#chips .chip").forEach((c) => c.classList.toggle("on", c === el));
       return;
@@ -236,12 +300,12 @@
     }
     const act = el.dataset.act;
     if (act === "prev" || act === "next") {
-      state.month += act === "prev" ? -1 : 1;
-      if (state.month < 0) { state.month = 11; state.year--; }
-      if (state.month > 11) { state.month = 0; state.year++; }
+      state.period = act === "prev" ? P.prevPeriod(state.settings, state.period) : P.nextPeriod(state.settings, state.period);
       refresh();
     } else if (act === "signout") {
       await sb.auth.signOut();
+    } else if (act === "paysetup") {
+      startSetup(); render();
     } else if (act === "delete" && state.editing) {
       if (!confirm("Delete this spending?")) return;
       const { error } = await sb.from("ob_spending").delete().eq("id", state.editing.id);
@@ -252,7 +316,7 @@
       const div = document.createElement("div");
       div.className = "budget-line"; div.dataset.id = "";
       div.innerHTML = `<input type="text" placeholder="New category" aria-label="Category name" maxlength="40">
-        <div class="money"><span>$</span><input type="number" min="0" step="1" inputmode="decimal" placeholder="0" aria-label="Monthly amount"></div>
+        <div class="money"><span>$</span><input type="number" min="0" step="1" inputmode="decimal" placeholder="0" aria-label="Amount per paycheck"></div>
         <button class="icon-btn" data-act="delcat" aria-label="Remove category">✕</button>`;
       lines.appendChild(div); div.querySelector("input").focus();
     } else if (act === "delcat") {
@@ -268,6 +332,8 @@
     let t = 0;
     document.querySelectorAll("#lines .budget-line").forEach((l) => { if (!l.dataset.removed) t += Number(l.querySelector("input[type=number]").value) || 0; });
     const out = document.getElementById("budgetTotal"); if (out) out.textContent = money(t);
+    const left = document.getElementById("budgetLeft");
+    if (left) { left.textContent = money(paycheck() - t); left.classList.toggle("neg", paycheck() - t < 0); }
   }
   app.addEventListener("input", (e) => { if (e.target.closest("#lines")) updateBudgetTotal(); });
 
@@ -297,11 +363,39 @@
     } catch (e) { err.textContent = e.message; btn.disabled = false; }
   }
 
+  async function saveSetup(btn, err) {
+    captureSetupFields();
+    const s = state.setup;
+    const amount = Number(s.amount);
+    const day = (v) => { const n = parseInt(v, 10); return n >= 1 && n <= 31 ? n : null; };
+    const row = { pay_frequency: s.freq, pay_day1: null, pay_day2: null, pay_anchor: null, paycheck_amount: amount > 0 ? Math.round(amount * 100) / 100 : 0, updated_at: new Date().toISOString() };
+    if (s.freq === "monthly") { row.pay_day1 = day(s.day1); if (!row.pay_day1) return (err.textContent = "Enter a payday between 1 and 31."); }
+    if (s.freq === "semimonthly") {
+      row.pay_day1 = day(s.day1); row.pay_day2 = day(s.day2);
+      if (!row.pay_day1 || !row.pay_day2) return (err.textContent = "Enter two paydays between 1 and 31.");
+      if (row.pay_day1 === row.pay_day2) return (err.textContent = "The two paydays need to be different days.");
+    }
+    if (s.freq === "biweekly") { row.pay_anchor = s.anchor; if (!/^\d{4}-\d{2}-\d{2}$/.test(row.pay_anchor || "")) return (err.textContent = "Pick a payday date."); }
+    if (!(amount > 0)) return (err.textContent = "Enter how much each paycheck is.");
+    btn.disabled = true;
+    const { error } = await sb.from("ob_settings").upsert({ user_id: state.user.id, ...row }, { onConflict: "user_id" });
+    if (error) { btn.disabled = false; err.textContent = error.message; return; }
+    const first = !state.settings;
+    state.settings = { user_id: state.user.id, ...row };
+    state.period = P.periodFor(state.settings, new Date());
+    state.setup = null;
+    toast(first ? "Paychecks set up" : "Pay schedule saved");
+    state.view = planned() === 0 || first ? "budget" : "home";
+    refresh();
+  }
+
   app.addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = e.target, err = document.getElementById("err");
     const btn = f.querySelector("button[type=submit]");
-    if (err) err.textContent = "";
+    if (err) { err.textContent = ""; err.style.color = ""; }
+
+    if (f.id === "setupForm") { saveSetup(btn, err); return; }
 
     if (f.id === "txForm") {
       const amount = Number(String(document.getElementById("amt").value).replace(/[$,\s]/g, ""));
@@ -315,8 +409,7 @@
       if (error) { err.textContent = error.message; btn.disabled = false; return; }
       toast(state.editing ? "Saved" : `${money(row.amount)} added`);
       state.editing = null; state.view = "home";
-      const [y, m] = row.spent_on.split("-").map(Number);
-      state.year = y; state.month = m - 1;
+      state.period = P.periodFor(state.settings, P.fromIso(row.spent_on));
       refresh(); return;
     }
 
@@ -348,8 +441,13 @@
     const { data } = await sb.auth.getSession();
     state.user = data.session ? data.session.user : null;
     if (state.user) {
-      try { await loadCategories(); await loadSpending(); }
-      catch (e) { app.innerHTML = `<div class="auth">${LOGO_NAVY}<div class="card"><h3>Couldn't load your data</h3><p class="note">${esc(e.message)}</p><p class="note">If this is a new setup, make sure you ran supabase-setup.sql in Supabase.</p></div></div>`; return; }
+      try { await loadSettings(); await loadCategories(); await loadSpending(); }
+      catch (e) {
+        const missing = /ob_settings/.test(e.message);
+        app.innerHTML = `<div class="auth">${LOGO_NAVY}<div class="card"><h3>Couldn't load your data</h3><p class="note">${esc(e.message)}</p>
+          <p class="note">${missing ? "Run supabase-update-2-paycheck.sql in Supabase (Explorer / SQL editor), then reload." : "If this is a new setup, make sure you ran supabase-setup.sql in Supabase."}</p></div></div>`;
+        return;
+      }
     }
     render();
   }
@@ -358,7 +456,7 @@
     if (event === "PASSWORD_RECOVERY") { state.recovering = true; render(); return; }
     const was = state.user && state.user.id;
     const nowId = session && session.user && session.user.id;
-    if (was !== nowId && !state.recovering) { state.view = "home"; state.categories = []; state.spending = []; setTimeout(start, 0); }
+    if (was !== nowId && !state.recovering) { state.view = "home"; state.settings = null; state.period = null; state.categories = []; state.spending = []; setTimeout(start, 0); }
   });
   start();
 

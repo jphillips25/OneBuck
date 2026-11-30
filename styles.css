@@ -97,3 +97,14 @@ input.amount{font-family:Outfit,sans-serif;font-size:40px;font-weight:700;paddin
 
 #toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%) translateY(20px);background:var(--navy-dark);color:#fff;padding:12px 18px;border-radius:12px;font-size:15px;opacity:0;pointer-events:none;transition:all .25s;z-index:10;max-width:90vw}
 #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+/* pay schedule setup */
+.choices{display:flex;flex-direction:column;gap:10px;margin-top:14px}
+.choice{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;border:1.5px solid var(--line);background:#fff;border-radius:14px;padding:14px 16px;cursor:pointer;color:var(--text);min-height:56px}
+.choice b{font-family:Outfit,sans-serif;font-size:18px;color:var(--navy)}
+.choice small{color:var(--muted);font-size:14px}
+.choice.on{border-color:var(--navy);background:#EEF2FF;box-shadow:inset 0 0 0 1px var(--navy)}
+.payday{margin-top:12px;padding-top:12px;border-top:1px solid rgba(255,255,255,.18);font-size:14px;color:#FDE68A;font-weight:600}
+.card.warn{border-color:#F3C4C4;background:#FEF2F2}
+.card.warn b{color:var(--red)}
+.neg{color:var(--red)}
