@@ -118,3 +118,24 @@ input.amount{font-family:Outfit,sans-serif;font-size:40px;font-weight:700;paddin
 .modal-box{background:#fff;border-radius:18px;padding:22px;max-width:380px;width:100%}
 .modal-box p{margin:0 0 6px;font-size:16px;line-height:1.45}
 .modal-box .row .btn{margin-top:12px}
+
+/* constant / variable tabs */
+.tabs{display:flex;background:#EEF0F6;border-radius:12px;padding:4px;gap:4px;margin-bottom:12px}
+.tab{flex:1;border:0;background:transparent;border-radius:9px;padding:10px 6px;font-weight:600;font-size:15px;color:var(--muted);cursor:pointer;min-height:44px;display:flex;flex-direction:column;align-items:center;gap:2px}
+.tab span{font-weight:500;font-size:13px}
+.tab.on{background:#fff;color:var(--navy);box-shadow:0 1px 3px rgba(15,23,42,.12)}
+.tab-hint{margin:0 0 6px}
+.icon-btn.move{color:var(--navy);display:flex;align-items:center;justify-content:center;flex:0 0 40px;width:40px}
+.budget-line{gap:6px}
+.group-head{display:flex;justify-content:space-between;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:14px 0 2px}
+.group-head:first-child{padding-top:0}
+.budget-line input[type=text]{flex:1 1 0;padding-left:10px;padding-right:8px}
+.budget-line .money{flex:0 0 104px}
+.budget-line .money input{padding-left:22px;padding-right:6px}
+.budget-line .money span{left:10px}
+.budget-line .icon-btn{flex:0 0 40px;width:40px}
+.budget-line .money{flex:0 0 86px}
+.budget-line input[type=number]{-moz-appearance:textfield}
+.budget-line input[type=number]::-webkit-inner-spin-button,.budget-line input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.budget-line .icon-btn{flex:0 0 36px;width:36px}
+.budget-line{gap:4px}

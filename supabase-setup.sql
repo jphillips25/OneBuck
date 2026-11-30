@@ -7,6 +7,7 @@ create table if not exists public.ob_categories (
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   name text not null,
   monthly_budget numeric(12,2) not null default 0,
+  kind text not null default 'variable' check (kind in ('constant', 'variable')),
   sort_order int not null default 0,
   created_at timestamptz not null default now()
 );

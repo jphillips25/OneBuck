@@ -5,7 +5,9 @@
   const cfg = window.ONEBUCK_CONFIG || {};
   const P = window.OneBuckPay;
   const app = document.getElementById("app");
-  const DEFAULT_CATEGORIES = ["Housing", "Groceries", "Gas", "Bills & utilities", "Eating out", "Fun", "Other"];
+  const DEFAULT_CATEGORIES = [["Housing", "constant"], ["Bills & utilities", "constant"], ["Groceries", "variable"], ["Gas", "variable"], ["Eating out", "variable"], ["Fun", "variable"], ["Other", "variable"]];
+  const KIND_NAMES = { constant: "Constant", variable: "Variable" };
+  const kindOf = (c) => (c && c.kind === "constant" ? "constant" : "variable");
 
   const COIN = (fill, one) =>
     `<svg viewBox="0 0 96 96" aria-hidden="true"><circle cx="48" cy="48" r="46" fill="${fill}"/><circle cx="48" cy="48" r="37" fill="none" stroke="#E0A526" stroke-width="5"/><path d="M40 34 L52 28 L52 68 M42 68 L62 68" fill="none" stroke="${one}" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -77,7 +79,7 @@
     const { data, error } = await sb.from("ob_categories").select("*").order("sort_order").order("created_at");
     if (error) throw error;
     if (!data.length) {
-      const rows = DEFAULT_CATEGORIES.map((name, i) => ({ name, monthly_budget: 0, sort_order: i }));
+      const rows = DEFAULT_CATEGORIES.map(([name, kind], i) => ({ name, kind, monthly_budget: 0, sort_order: i }));
       const ins = await sb.from("ob_categories").insert(rows).select();
       if (ins.error) throw ins.error;
       state.categories = ins.data.sort((a, b) => a.sort_order - b.sort_order);
@@ -161,12 +163,18 @@
     const byCat = {};
     state.spending.forEach((t) => { byCat[t.category_id] = (byCat[t.category_id] || 0) + Number(t.amount); });
 
-    const catRows = state.categories.map((c) => {
+    const catRow = (c) => {
       const s = byCat[c.id] || 0, b = Number(c.monthly_budget);
       const over = b > 0 && s > b, p = b > 0 ? Math.min(100, (s / b) * 100) : (s > 0 ? 100 : 0);
       return `<div class="cat-row"><div class="cat-head"><b>${esc(c.name)}</b>
         <span class="${over ? "over" : ""}">${money(s)} of ${money(b)}</span></div>
         <div class="bar"><i class="${over || (b === 0 && s > 0) ? "over" : ""}" style="width:${p}%"></i></div></div>`;
+    };
+    const catRows = ["constant", "variable"].map((k) => {
+      const list = state.categories.filter((c) => kindOf(c) === k);
+      if (!list.length) return "";
+      const tot = list.reduce((a, c) => a + Number(c.monthly_budget), 0);
+      return `<div class="group-head"><span>${KIND_NAMES[k]}</span><span>${money(tot)}</span></div>` + list.map(catRow).join("");
     }).join("");
 
     let payLine = "";
@@ -237,21 +245,35 @@
       </form></main>` + nav();
   }
 
+  const TRASH = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg>';
+  const MOVE = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/></svg>';
+  function budgetLine(c, kind) {
+    const other = kind === "constant" ? "Variable" : "Constant";
+    const name = c ? esc(c.name) : "";
+    return `<div class="budget-line" data-id="${c ? c.id : ""}" data-kind="${kind}">
+        <input type="text" value="${name}" placeholder="New category" aria-label="Category name" maxlength="40">
+        <div class="money"><span>$</span><input type="number" min="0" step="1" inputmode="decimal" value="${c ? Number(c.monthly_budget) || "" : ""}" placeholder="0" aria-label="Amount per paycheck${c ? " for " + name : ""}"></div>
+        <button class="icon-btn move" data-act="movecat" aria-label="Move to ${other}" title="Move to ${other}">${MOVE}</button>
+        <button class="icon-btn" data-act="delcat" aria-label="Delete${c ? " " + name : " category"}">${TRASH}</button></div>`;
+  }
   function viewBudget() {
-    const s = state.settings, pay = paycheck();
-    const lines = state.categories.map((c) => `<div class="budget-line" data-id="${c.id}">
-        <input type="text" value="${esc(c.name)}" aria-label="Category name" maxlength="40">
-        <div class="money"><span>$</span><input type="number" min="0" step="1" inputmode="decimal" value="${Number(c.monthly_budget) || ""}" placeholder="0" aria-label="Amount per paycheck for ${esc(c.name)}"></div>
-        <button class="icon-btn" data-act="delcat" aria-label="Delete ${esc(c.name)}"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg></button></div>`).join("");
+    const s = state.settings, pay = paycheck(), tab = state.budgetTab || "constant";
+    const list = (k) => state.categories.filter((c) => kindOf(c) === k).map((c) => budgetLine(c, k)).join("");
+    const sum = (k) => state.categories.filter((c) => kindOf(c) === k).reduce((a, c) => a + Number(c.monthly_budget), 0);
     const total = planned();
+    const tabBtn = (k) => `<button type="button" role="tab" class="tab ${tab === k ? "on" : ""}" data-tab="${k}" aria-selected="${tab === k}">${KIND_NAMES[k]} <span id="tab-${k}">${money(sum(k))}</span></button>`;
     return header(false) + `<main class="wrap">
       <div class="section-title"><h2>Your paycheck</h2></div>
       <div class="card"><div class="total-line" style="padding:0"><span>${money(pay)}</span><span class="note" style="font-weight:500">${esc(P.FREQ_NAMES[s.pay_frequency])}</span></div>
         <button class="link" data-act="paysetup">Change pay schedule or amount</button></div>
       <div class="section-title"><h2>Budget per paycheck</h2></div>
-      <div class="card"><p class="note" style="margin-top:0">How much of each paycheck goes to each category? The same plan repeats every payday.</p>
-        <div id="lines">${lines}</div>
-        <button class="link" data-act="addcat">+ Add a category</button>
+      <div class="card">
+        <div class="tabs" role="tablist">${tabBtn("constant")}${tabBtn("variable")}</div>
+        <p class="note tab-hint" data-for="constant" ${tab === "constant" ? "" : "hidden"}>Bills that cost the same every time, like rent, insurance or your phone.</p>
+        <p class="note tab-hint" data-for="variable" ${tab === "variable" ? "" : "hidden"}>Spending that changes, like groceries, gas or eating out.</p>
+        <div class="budget-lines" data-kind="constant" ${tab === "constant" ? "" : "hidden"}>${list("constant")}</div>
+        <div class="budget-lines" data-kind="variable" ${tab === "variable" ? "" : "hidden"}>${list("variable")}</div>
+        <button class="link" data-act="addcat">+ Add a <span id="addKind">${KIND_NAMES[tab].toLowerCase()}</span> category</button>
         <div class="total-line"><span>Planned per paycheck</span><span id="budgetTotal">${money(total)}</span></div>
         <div class="total-line" style="padding-top:6px"><span>Left to assign</span><span id="budgetLeft" class="${pay - total < 0 ? "neg" : ""}">${money(pay - total)}</span></div>
         <div class="err" id="err"></div>
@@ -298,9 +320,10 @@
 
   // ---------- events ----------
   app.addEventListener("click", async (e) => {
-    const el = e.target.closest("[data-nav],[data-act],[data-auth],[data-edit],[data-cat],[data-freq]");
+    const el = e.target.closest("[data-nav],[data-act],[data-auth],[data-edit],[data-cat],[data-freq],[data-tab]");
     if (!el) return;
     if (el.dataset.auth) { state.authMode = el.dataset.auth; render(); return; }
+    if (el.dataset.tab) { showTab(el.dataset.tab); return; }
     if (el.dataset.freq) { captureSetupFields(); state.setup.freq = el.dataset.freq; render(); return; }
     if (el.dataset.cat) {
       document.querySelectorAll("#chips .chip").forEach((c) => c.classList.toggle("on", c === el));
@@ -329,13 +352,19 @@
       if (error) return toast(error.message);
       state.editing = null; state.view = "home"; toast("Deleted"); refresh();
     } else if (act === "addcat") {
-      const lines = document.getElementById("lines");
-      const div = document.createElement("div");
-      div.className = "budget-line"; div.dataset.id = "";
-      div.innerHTML = `<input type="text" placeholder="New category" aria-label="Category name" maxlength="40">
-        <div class="money"><span>$</span><input type="number" min="0" step="1" inputmode="decimal" placeholder="0" aria-label="Amount per paycheck"></div>
-        <button class="icon-btn" data-act="delcat" aria-label="Delete category"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg></button>`;
-      lines.appendChild(div); div.querySelector("input").focus();
+      const k = state.budgetTab || "constant";
+      const holder = document.querySelector(`.budget-lines[data-kind="${k}"]`);
+      holder.insertAdjacentHTML("beforeend", budgetLine(null, k));
+      holder.lastElementChild.querySelector("input").focus();
+    } else if (act === "movecat") {
+      const line = el.closest(".budget-line");
+      const to = line.dataset.kind === "constant" ? "variable" : "constant";
+      line.dataset.kind = to;
+      const other = to === "constant" ? "Variable" : "Constant";
+      el.setAttribute("aria-label", "Move to " + other); el.title = "Move to " + other;
+      document.querySelector(`.budget-lines[data-kind="${to}"]`).appendChild(line);
+      updateBudgetTotal();
+      toast(`Moved to ${KIND_NAMES[to]}. Tap Save budget to keep it.`);
     } else if (act === "delcat") {
       const line = el.closest(".budget-line");
       const id = line.dataset.id;
@@ -351,20 +380,28 @@
     }
   });
 
+  function showTab(k) {
+    state.budgetTab = k;
+    document.querySelectorAll(".tab").forEach((t) => { const on = t.dataset.tab === k; t.classList.toggle("on", on); t.setAttribute("aria-selected", on); });
+    document.querySelectorAll(".budget-lines, .tab-hint").forEach((el) => { el.hidden = (el.dataset.kind || el.dataset.for) !== k; });
+    const ak = document.getElementById("addKind"); if (ak) ak.textContent = KIND_NAMES[k].toLowerCase();
+  }
   function updateBudgetTotal() {
     let t = 0;
-    document.querySelectorAll("#lines .budget-line").forEach((l) => { t += Number(l.querySelector("input[type=number]").value) || 0; });
+    const per = { constant: 0, variable: 0 };
+    document.querySelectorAll(".budget-lines .budget-line").forEach((l) => { const v = Number(l.querySelector("input[type=number]").value) || 0; t += v; per[l.dataset.kind] += v; });
+    ["constant", "variable"].forEach((k) => { const el = document.getElementById("tab-" + k); if (el) el.textContent = money(per[k]); });
     const out = document.getElementById("budgetTotal"); if (out) out.textContent = money(t);
     const left = document.getElementById("budgetLeft");
     if (left) { left.textContent = money(paycheck() - t); left.classList.toggle("neg", paycheck() - t < 0); }
   }
-  app.addEventListener("input", (e) => { if (e.target.closest("#lines")) updateBudgetTotal(); });
+  app.addEventListener("input", (e) => { if (e.target.closest(".budget-lines")) updateBudgetTotal(); });
 
   async function saveBudget(btn) {
     const err = document.getElementById("err"); err.textContent = "";
     btn.disabled = true;
     try {
-      const lines = [...document.querySelectorAll("#lines .budget-line")];
+      const lines = [...document.querySelectorAll(".budget-lines .budget-line")];
       const removals = [];
       const keep = lines;
       const updates = [], inserts = [];
@@ -372,18 +409,22 @@
         const name = l.querySelector("input[type=text]").value.trim();
         const amt = Math.max(0, Number(l.querySelector("input[type=number]").value) || 0);
         if (!name) return;
-        if (l.dataset.id) updates.push({ id: l.dataset.id, name, monthly_budget: amt, sort_order: i });
-        else inserts.push({ name, monthly_budget: amt, sort_order: i });
+        const kind = l.dataset.kind === "constant" ? "constant" : "variable";
+        if (l.dataset.id) updates.push({ id: l.dataset.id, name, kind, monthly_budget: amt, sort_order: i });
+        else inserts.push({ name, kind, monthly_budget: amt, sort_order: i });
       });
       if (removals.length) { const r = await sb.from("ob_categories").delete().in("id", removals); if (r.error) throw r.error; }
       for (const u of updates) {
-        const r = await sb.from("ob_categories").update({ name: u.name, monthly_budget: u.monthly_budget, sort_order: u.sort_order }).eq("id", u.id);
+        const r = await sb.from("ob_categories").update({ name: u.name, kind: u.kind, monthly_budget: u.monthly_budget, sort_order: u.sort_order }).eq("id", u.id);
         if (r.error) throw r.error;
       }
       if (inserts.length) { const r = await sb.from("ob_categories").insert(inserts); if (r.error) throw r.error; }
       await loadCategories();
       toast("Budget saved"); state.view = "home"; refresh();
-    } catch (e) { err.textContent = e.message; btn.disabled = false; }
+    } catch (e) {
+      err.textContent = /kind/.test(e.message) ? "Run supabase-update-3-constant-variable.sql in Supabase first, then try again." : e.message;
+      btn.disabled = false;
+    }
   }
 
   async function saveSetup(btn, err) {
