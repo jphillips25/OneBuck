@@ -35,6 +35,23 @@
     clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove("show"), 2200);
   }
 
+  // In-app yes/no box (Android's in-app browser blocks the built-in confirm popup)
+  function ask(message, okLabel) {
+    return new Promise((resolve) => {
+      const wrap = document.createElement("div");
+      wrap.className = "modal";
+      wrap.innerHTML = `<div class="modal-box" role="dialog" aria-modal="true"><p>${esc(message)}</p>
+        <div class="row"><button class="btn ghost" data-ans="no">Cancel</button><button class="btn danger-solid" data-ans="yes">${esc(okLabel || "Delete")}</button></div></div>`;
+      const done = (v) => { wrap.remove(); resolve(v); };
+      wrap.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-ans]");
+        if (b) done(b.dataset.ans === "yes"); else if (e.target === wrap) done(false);
+      });
+      document.body.appendChild(wrap);
+      wrap.querySelector("[data-ans=yes]").focus();
+    });
+  }
+
   // ---------- setup check ----------
   if (!cfg.SUPABASE_URL || cfg.SUPABASE_URL.startsWith("PASTE") || !window.supabase || !P) {
     app.innerHTML = `<div class="auth">${LOGO_NAVY}<p class="tag">one dollar at a time</p>
@@ -225,7 +242,7 @@
     const lines = state.categories.map((c) => `<div class="budget-line" data-id="${c.id}">
         <input type="text" value="${esc(c.name)}" aria-label="Category name" maxlength="40">
         <div class="money"><span>$</span><input type="number" min="0" step="1" inputmode="decimal" value="${Number(c.monthly_budget) || ""}" placeholder="0" aria-label="Amount per paycheck for ${esc(c.name)}"></div>
-        <button class="icon-btn" data-act="delcat" aria-label="Remove ${esc(c.name)}">✕</button></div>`).join("");
+        <button class="icon-btn" data-act="delcat" aria-label="Delete ${esc(c.name)}"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg></button></div>`).join("");
     const total = planned();
     return header(false) + `<main class="wrap">
       <div class="section-title"><h2>Your paycheck</h2></div>
@@ -307,7 +324,7 @@
     } else if (act === "paysetup") {
       startSetup(); render();
     } else if (act === "delete" && state.editing) {
-      if (!confirm("Delete this spending?")) return;
+      if (!(await ask("Delete this spending?", "Delete"))) return;
       const { error } = await sb.from("ob_spending").delete().eq("id", state.editing.id);
       if (error) return toast(error.message);
       state.editing = null; state.view = "home"; toast("Deleted"); refresh();
@@ -317,12 +334,18 @@
       div.className = "budget-line"; div.dataset.id = "";
       div.innerHTML = `<input type="text" placeholder="New category" aria-label="Category name" maxlength="40">
         <div class="money"><span>$</span><input type="number" min="0" step="1" inputmode="decimal" placeholder="0" aria-label="Amount per paycheck"></div>
-        <button class="icon-btn" data-act="delcat" aria-label="Remove category">✕</button>`;
+        <button class="icon-btn" data-act="delcat" aria-label="Delete category"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg></button>`;
       lines.appendChild(div); div.querySelector("input").focus();
     } else if (act === "delcat") {
       const line = el.closest(".budget-line");
-      if (line.dataset.id && !confirm("Remove this category? Spending already logged in it will show as Uncategorized.")) return;
-      line.dataset.removed = "1"; line.style.display = "none"; updateBudgetTotal();
+      const id = line.dataset.id;
+      if (!id) { line.remove(); updateBudgetTotal(); return; }           // new, unsaved row
+      const name = line.querySelector("input[type=text]").value.trim() || "this category";
+      if (!(await ask(`Delete "${name}"? Spending already logged in it will show as Uncategorized.`, "Delete"))) return;
+      const { error } = await sb.from("ob_categories").delete().eq("id", id);
+      if (error) return toast(error.message);
+      state.categories = state.categories.filter((c) => c.id !== id);
+      line.remove(); updateBudgetTotal(); toast(`Deleted ${name}`);
     } else if (act === "savebudget") {
       saveBudget(el);
     }
@@ -330,7 +353,7 @@
 
   function updateBudgetTotal() {
     let t = 0;
-    document.querySelectorAll("#lines .budget-line").forEach((l) => { if (!l.dataset.removed) t += Number(l.querySelector("input[type=number]").value) || 0; });
+    document.querySelectorAll("#lines .budget-line").forEach((l) => { t += Number(l.querySelector("input[type=number]").value) || 0; });
     const out = document.getElementById("budgetTotal"); if (out) out.textContent = money(t);
     const left = document.getElementById("budgetLeft");
     if (left) { left.textContent = money(paycheck() - t); left.classList.toggle("neg", paycheck() - t < 0); }
@@ -342,8 +365,8 @@
     btn.disabled = true;
     try {
       const lines = [...document.querySelectorAll("#lines .budget-line")];
-      const removals = lines.filter((l) => l.dataset.removed && l.dataset.id).map((l) => l.dataset.id);
-      const keep = lines.filter((l) => !l.dataset.removed);
+      const removals = [];
+      const keep = lines;
       const updates = [], inserts = [];
       keep.forEach((l, i) => {
         const name = l.querySelector("input[type=text]").value.trim();

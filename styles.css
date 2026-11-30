@@ -108,3 +108,13 @@ input.amount{font-family:Outfit,sans-serif;font-size:40px;font-weight:700;paddin
 .card.warn{border-color:#F3C4C4;background:#FEF2F2}
 .card.warn b{color:var(--red)}
 .neg{color:var(--red)}
+
+/* delete button + in-app confirm box */
+.budget-line input{min-width:0}
+.budget-line .money{min-width:0}
+.icon-btn[data-act=delcat]{color:var(--red);display:flex;align-items:center;justify-content:center}
+.btn.danger-solid{background:var(--red);color:#fff}
+.modal{position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:24px;z-index:20}
+.modal-box{background:#fff;border-radius:18px;padding:22px;max-width:380px;width:100%}
+.modal-box p{margin:0 0 6px;font-size:16px;line-height:1.45}
+.modal-box .row .btn{margin-top:12px}
